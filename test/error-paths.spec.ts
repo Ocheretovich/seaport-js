@@ -86,7 +86,10 @@ describe("Error paths that no other spec reaches", () => {
       { type: "create", createOrder: async () => undefined },
     ] as any
     const publicClient = {
-      waitForTransactionReceipt: async () => ({ status: "reverted" }),
+      waitForTransactionReceipt: async () => ({
+        status: "reverted",
+        transactionHash: "0x01",
+      }),
     } as any
 
     await rejectsWithCode(

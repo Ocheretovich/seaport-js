@@ -9,6 +9,7 @@ import {
   encodeFunctionData,
   getContractError,
   type Hex,
+  isAddressEqual,
   keccak256,
   slice,
   stringToHex,
@@ -42,7 +43,8 @@ export type Clients = Pick<SeaportConfig, "publicClient" | "walletClient">
  *
  * Approvals run sequentially because they are transactions from a single
  * account and take consecutive nonces. Each is awaited to its receipt, and a
- * reverted approval throws, because what follows depends on it.
+ * reverted, cancelled or replaced approval throws, because what follows
+ * depends on it. Repricing an approval is allowed.
  *
  * Note that this grants the approvals and then stops, so abandoning the flow
  * afterwards leaves them standing with no order behind them. With the default
@@ -66,10 +68,31 @@ export const executeApprovals = async <
         confirmations,
         timeout,
       })
+      // viem can return the receipt of a replacement. Check the actual call
+      // when the hash changes: a successful cancellation is not an approval,
+      // and onReplaced is not always emitted on older viem versions when
+      // waiting for multiple confirmations.
+      if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) {
+        const replacement = await publicClient.getTransaction({
+          hash: receipt.transactionHash,
+        })
+        const expected = action.transactionMethods.buildTransaction()
+        if (
+          !replacement.to ||
+          !isAddressEqual(replacement.to, expected.to) ||
+          replacement.input.toLowerCase() !== expected.data.toLowerCase() ||
+          replacement.value !== expected.value
+        ) {
+          throw new SeaportError(
+            "APPROVAL_REPLACED",
+            `The approval of ${action.operator} for ${action.token} was replaced by a different transaction ${receipt.transactionHash}.`,
+          )
+        }
+      }
       if (receipt.status !== "success") {
         throw new SeaportError(
           "APPROVAL_REVERTED",
-          `The approval of ${action.operator} for ${action.token} reverted in transaction ${hash}.`,
+          `The approval of ${action.operator} for ${action.token} reverted in transaction ${receipt.transactionHash}.`,
         )
       }
     }
